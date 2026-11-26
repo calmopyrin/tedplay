@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdio>
+#include <cstddef>
 
 typedef void (*callbackFunc)(unsigned char *stream, int len);
 
@@ -53,8 +54,7 @@ public:
 	virtual void closeWav();
 	static bool dumpWavData(FILE *fp, unsigned char *buffer, unsigned int length);
 	static short getLastSample() { return lastSample; };
-	static short* getLastBuffer(size_t& size);
-	static void stopUsingLastBuffer();
+	static size_t copyLastBuffer(short* destination, size_t capacity);
 
 protected:
 	unsigned int bufferLength;

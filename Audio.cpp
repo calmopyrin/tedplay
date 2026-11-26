@@ -1,5 +1,6 @@
 #include "Audio.h"
 #include "Tedmem.h"
+#include <atomic>
 
 callbackFunc Audio::callback;
 short *Audio::ringBuffer;
@@ -12,8 +13,8 @@ size_t Audio::wavDataLength;
 short Audio::lastSample;
 
 static const unsigned int playedBufSize = 441 * 5;
-static short playedBuffer[playedBufSize];
-static bool usingPlayedBuffer = false;
+static std::atomic<short> playedBuffer[playedBufSize];
+static std::atomic<size_t> playedWritePosition(0);
 static bool usingFileHandle = false;
 
 void Audio::audioCallback(void *userData, unsigned char *stream, int len)
@@ -58,12 +59,16 @@ void Audio::audioCallback(void *userData, unsigned char *stream, int len)
 			if (recording)
 				dumpWavData(wavFileHandle, stream, len);
 			//
-			if (!usingPlayedBuffer)
-				for (unsigned int i = 0; i < ((len / 2) < playedBufSize ? len / 2 : playedBufSize); i++)
-					playedBuffer[i] = *(((short*)stream) + i);
-			else {
-				;
+			// Keep a continuously updated, lock-free copy for the waveform display.
+			// The audio callback is the sole writer; the UI only performs atomic reads.
+			const size_t sampleCount = (size_t)len / sizeof(short);
+			size_t writePosition = playedWritePosition.load(std::memory_order_relaxed);
+			const short* samples = reinterpret_cast<const short*>(stream);
+			for (size_t i = 0; i < sampleCount; ++i) {
+				playedBuffer[writePosition % playedBufSize].store(samples[i], std::memory_order_relaxed);
+				++writePosition;
 			}
+			playedWritePosition.store(writePosition, std::memory_order_release);
 		}
 #if 0
 		lastSample = *(((short*)stream) + len / 2 - 1);
@@ -71,16 +76,21 @@ void Audio::audioCallback(void *userData, unsigned char *stream, int len)
 	}
 }
 
-short* Audio::getLastBuffer(size_t& size)
+size_t Audio::copyLastBuffer(short* destination, size_t capacity)
 {
-	usingPlayedBuffer = true;
-	size = playedBufSize / 2;
-	return playedBuffer;
-}
+	if (!destination || capacity == 0)
+		return 0;
 
-void Audio::stopUsingLastBuffer()
-{
-	usingPlayedBuffer = false;
+	// Acquire the published end position, then copy the newest samples in order.
+	const size_t end = playedWritePosition.load(std::memory_order_acquire);
+	const size_t count = (end < playedBufSize ? end : playedBufSize);
+	const size_t copyCount = (count < capacity ? count : capacity);
+	const size_t start = end - copyCount;
+
+	for (size_t i = 0; i < copyCount; ++i)
+		destination[i] = playedBuffer[(start + i) % playedBufSize].load(std::memory_order_relaxed);
+
+	return copyCount;
 }
 
 bool Audio::createWav(const char *fileName)

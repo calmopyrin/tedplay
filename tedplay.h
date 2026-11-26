@@ -29,8 +29,7 @@ extern void tedPlaySidModelSelection(unsigned int model);
 extern unsigned int tedplayGetSecondsPlayed();
 extern void tedPlayResetCycleCounter();
 extern short tedPlayGetLastSample();
-extern short* tedPlayGetLastBuffer(size_t& size);
-extern void tedPlayStopUsingLastBuffer();
+extern size_t tedPlayCopyLastBuffer(short* destination, size_t capacity);
 //
 extern void machineReset();
 extern void machineDoSomeFrames(unsigned int count);

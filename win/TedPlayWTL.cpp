@@ -61,8 +61,9 @@ static int Run(LPTSTR /*lpstrCmdLine*/ = NULL, int nCmdShow = SW_SHOWDEFAULT)
 
 	unsigned int bufferLengthInMsec = 0;
 	getRegistryValue(_T("BufferLengthInMsec"), bufferLengthInMsec);
+	// Use a conservative 100 ms default. Preserve valid user-configured values.
 	if (!bufferLengthInMsec || bufferLengthInMsec > 1000) {
-		bufferLengthInMsec = 200;
+		bufferLengthInMsec = 100;
 		setRegistryValue(_T("BufferLengthInMsec"), bufferLengthInMsec);
 	}
 

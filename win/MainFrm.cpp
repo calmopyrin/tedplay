@@ -26,7 +26,163 @@
 #endif
 
 #define APPNAME _T("WinTedPlay")
-#define UPDATE_FREQ_MS 16
+#define UPDATE_FREQ_MS 10
+// Persistent waveform backbuffer. All access is from the UI thread.
+// IDC_WAVEOUT is an SS_OWNERDRAW static control, so its drawing is handled
+// through WM_DRAWITEM sent to the parent dialog.
+static HWND g_wavePlotterHwnd = NULL;
+static WNDPROC g_wavePlotterParentOldProc = NULL;
+static HDC g_wavePlotterMemDC = NULL;
+static HBITMAP g_wavePlotterBitmap = NULL;
+static HBITMAP g_wavePlotterDefaultBitmap = NULL;
+static int g_wavePlotterWidth = 0;
+static int g_wavePlotterHeight = 0;
+static bool g_wavePlotterHasFrame = false;
+static bool g_wavePlotterWasPlaying = false;
+
+static void DestroyWavePlotterBackBuffer()
+{
+	if (g_wavePlotterMemDC) {
+		if (g_wavePlotterDefaultBitmap)
+			::SelectObject(g_wavePlotterMemDC, g_wavePlotterDefaultBitmap);
+		if (g_wavePlotterBitmap)
+			::DeleteObject(g_wavePlotterBitmap);
+		::DeleteDC(g_wavePlotterMemDC);
+	}
+
+	g_wavePlotterMemDC = NULL;
+	g_wavePlotterBitmap = NULL;
+	g_wavePlotterDefaultBitmap = NULL;
+	g_wavePlotterWidth = 0;
+	g_wavePlotterHeight = 0;
+	g_wavePlotterHasFrame = false;
+	g_wavePlotterWasPlaying = false;
+}
+
+static bool EnsureWavePlotterBackBuffer(HWND hwnd, int width, int height)
+{
+	if (width <= 0 || height <= 0)
+		return false;
+
+	if (g_wavePlotterMemDC && g_wavePlotterWidth == width &&
+		g_wavePlotterHeight == height && g_wavePlotterBitmap)
+		return true;
+
+	HDC windowDC = ::GetDC(hwnd);
+	if (!windowDC)
+		return false;
+
+	if (!g_wavePlotterMemDC) {
+		g_wavePlotterMemDC = ::CreateCompatibleDC(windowDC);
+		if (g_wavePlotterMemDC)
+			g_wavePlotterDefaultBitmap =
+				(HBITMAP)::GetCurrentObject(g_wavePlotterMemDC, OBJ_BITMAP);
+	}
+
+	HBITMAP newBitmap = g_wavePlotterMemDC ?
+		::CreateCompatibleBitmap(windowDC, width, height) : NULL;
+
+	if (!newBitmap) {
+		::ReleaseDC(hwnd, windowDC);
+		return false;
+	}
+
+	if (g_wavePlotterMemDC) {
+		if (g_wavePlotterBitmap) {
+			::SelectObject(g_wavePlotterMemDC, g_wavePlotterDefaultBitmap);
+			::DeleteObject(g_wavePlotterBitmap);
+		}
+		::SelectObject(g_wavePlotterMemDC, newBitmap);
+		g_wavePlotterBitmap = newBitmap;
+		g_wavePlotterWidth = width;
+		g_wavePlotterHeight = height;
+		g_wavePlotterHasFrame = false;
+	}
+
+	RECT rc = { 0, 0, width, height };
+	::FillRect(g_wavePlotterMemDC, &rc, (HBRUSH)::GetStockObject(DKGRAY_BRUSH));
+
+	::ReleaseDC(hwnd, windowDC);
+	return true;
+}
+
+// Replace the last waveform with a quiet idle trace when playback stops.
+// Keep a subtle centre line so the plotter still looks intentional.
+static void ClearWavePlotterBackBuffer()
+{
+	if (!g_wavePlotterMemDC || !g_wavePlotterBitmap ||
+		g_wavePlotterWidth <= 0 || g_wavePlotterHeight <= 0)
+		return;
+
+	RECT rc = { 0, 0, g_wavePlotterWidth, g_wavePlotterHeight };
+	::FillRect(g_wavePlotterMemDC, &rc,
+		(HBRUSH)::GetStockObject(DKGRAY_BRUSH));
+
+	HPEN oldPen = (HPEN)::SelectObject(g_wavePlotterMemDC,
+		::GetStockObject(DC_PEN));
+	::SetDCPenColor(g_wavePlotterMemDC, ::GetSysColor(COLOR_GRAYTEXT));
+	const int centerY = g_wavePlotterHeight / 2;
+	::MoveToEx(g_wavePlotterMemDC, 0, centerY, NULL);
+	::LineTo(g_wavePlotterMemDC, g_wavePlotterWidth, centerY);
+	::SelectObject(g_wavePlotterMemDC, oldPen);
+
+	g_wavePlotterHasFrame = true;
+	if (g_wavePlotterHwnd)
+		::InvalidateRect(g_wavePlotterHwnd, NULL, FALSE);
+}
+
+static LRESULT CALLBACK WavePlotterParentWndProc(HWND hwnd, UINT message,
+	WPARAM wParam, LPARAM lParam)
+{
+	if (message == WM_DRAWITEM && g_wavePlotterHwnd) {
+		LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lParam;
+		if (dis && dis->hwndItem == g_wavePlotterHwnd) {
+			RECT rc;
+			::GetClientRect(g_wavePlotterHwnd, &rc);
+			const int width = rc.right - rc.left;
+			const int height = rc.bottom - rc.top;
+			if (EnsureWavePlotterBackBuffer(g_wavePlotterHwnd, width, height)) {
+				if (g_wavePlotterHasFrame && g_wavePlotterMemDC) {
+					::BitBlt(dis->hDC, dis->rcItem.left, dis->rcItem.top,
+						width, height, g_wavePlotterMemDC, 0, 0, SRCCOPY);
+				} else {
+					RECT itemRect = dis->rcItem;
+					::FillRect(dis->hDC, &itemRect,
+						(HBRUSH)::GetStockObject(DKGRAY_BRUSH));
+				}
+			}
+			return TRUE;
+		}
+	}
+
+	if (message == WM_NCDESTROY) {
+		WNDPROC oldProc = g_wavePlotterParentOldProc;
+		::SetWindowLongPtr(hwnd, GWLP_WNDPROC, (LONG_PTR)oldProc);
+		g_wavePlotterParentOldProc = NULL;
+		g_wavePlotterHwnd = NULL;
+		DestroyWavePlotterBackBuffer();
+		return ::CallWindowProc(oldProc, hwnd, message, wParam, lParam);
+	}
+
+	return ::CallWindowProc(g_wavePlotterParentOldProc,
+		hwnd, message, wParam, lParam);
+}
+
+static void InstallWavePlotter(HWND parentHwnd, HWND plotterHwnd)
+{
+	if (!parentHwnd || !plotterHwnd || g_wavePlotterParentOldProc)
+		return;
+
+	g_wavePlotterHwnd = plotterHwnd;
+	g_wavePlotterParentOldProc = (WNDPROC)::SetWindowLongPtr(parentHwnd,
+		GWLP_WNDPROC, (LONG_PTR)WavePlotterParentWndProc);
+
+	RECT rc;
+	::GetClientRect(plotterHwnd, &rc);
+	EnsureWavePlotterBackBuffer(plotterHwnd,
+		rc.right - rc.left, rc.bottom - rc.top);
+}
+
 
 //Get EXE directory.
 void CMainFrame::MakePathName(LPTSTR lpFileName)
@@ -110,6 +266,9 @@ LRESULT CMainFrame::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lPar
 	cbChannels[0].SetCheck(1);
 	cbChannels[1].SetCheck(1);
 	cbChannels[2].SetCheck(1);
+
+	// The owner-draw waveform control is rendered from a persistent backbuffer.
+	InstallWavePlotter(m_hWnd, GetDlgItem(IDC_WAVEOUT));
 
 	// fire up the playlist
 	EnableMenuItem(GetMenu(), IDM_VIEW_PLAYLIST, MF_ENABLED);
@@ -286,144 +445,105 @@ LRESULT CMainFrame::OnTimer(UINT /*uMsg*/, WPARAM wParam, LPARAM lParam, BOOL& b
 	return 0L;
 }
 
-LRESULT CMainFrame::OnPaint(UINT /*uMsg*/, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+LRESULT CMainFrame::OnPaint(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/)
 {
-	PAINTSTRUCT ps; 
-    HDC hdc;
-
-	hdc = BeginPaint(&ps);
-	//::FillRect(hdc, &rc, (HBRUSH) GetStockObject(BLACK_BRUSH));
-	updateWaveOutWindow(false);
+	PAINTSTRUCT ps;
+	BeginPaint(&ps);
 	EndPaint(&ps);
 	return 0L;
 }
 
 void CMainFrame::updateWaveOutWindow(bool updatePosition)
 {
-	RECT rc;
-	static unsigned int wWidth = 0;
-	static unsigned int wHeight = 0;
-	static short* sampHist = nullptr;
 	HWND uwHwnd = GetDlgItem(IDC_WAVEOUT);
-	if (!uwHwnd) return;
+	if (!uwHwnd)
+		return;
 
-	// get window metrics
+	RECT rc;
 	::GetClientRect(uwHwnd, &rc);
-	unsigned int newW = rc.right - rc.left;
-	unsigned int newH = rc.bottom - rc.top;
+	const int width = rc.right - rc.left;
+	const int height = rc.bottom - rc.top;
+	if (width <= 0 || height <= 0)
+		return;
 
-	// reallocate history if size changed
-	if (newW == 0 || newH == 0) return;
-	if (newW != wWidth || newH != wHeight || !sampHist) {
-		delete[] sampHist;
-		wWidth = newW;
-		wHeight = newH;
-		sampHist = new short[wWidth + 1];
-		for (unsigned int i = 0; i <= wWidth; ++i) sampHist[i] = (short)(wHeight / 2);
+	if (!EnsureWavePlotterBackBuffer(uwHwnd, width, height))
+		return;
+
+	const int playbackState = tedPlayGetState();
+	if (playbackState == 1) {
+		g_wavePlotterWasPlaying = true;
+	} else if (playbackState == 0 && g_wavePlotterWasPlaying) {
+		// Playback has stopped: discard the stale waveform exactly once.
+		g_wavePlotterWasPlaying = false;
+		ClearWavePlotterBackBuffer();
+		return;
 	}
 
-	// double buffer to avoid flicker
-	HDC hdc = ::GetDC(uwHwnd);
-	HDC memDC = CreateCompatibleDC(hdc);
-	HBITMAP hBmp = CreateCompatibleBitmap(hdc, (int)wWidth, (int)wHeight);
-	HBITMAP hOldBmp = (HBITMAP)SelectObject(memDC, hBmp);
+	// The callback maintains this snapshot continuously. Copying it never
+	// pauses or blocks audio playback. A paused player (state 2) keeps the
+	// last waveform; a stopped player is cleared above.
+	short samples[441 * 5];
+	size_t sampleCount = 0;
+	if (updatePosition && playbackState == 1)
+		sampleCount = tedPlayCopyLastBuffer(samples,
+			sizeof(samples) / sizeof(samples[0]));
 
-	// fill background
-	HBRUSH hbr = (HBRUSH)GetStockObject(DKGRAY_BRUSH);
-	FillRect(memDC, &rc, hbr);
+	// No new samples: keep the last completed frame in the backbuffer.
+	if (sampleCount == 0)
+		return;
 
-	// inside updateWaveOutWindow, after creating memDC and selecting bitmap
-	bool drewSomething = false;
-
-	if (updatePosition && tedPlayGetState() == 1) {
-		size_t size = 0;
-		short* buf = tedPlayGetLastBuffer(size);
-		if (buf && size > 0) {
-			// existing analysis code but with safe clamps
-			unsigned int lastNegative = 0;
-			unsigned int waveStart = 0;
-			short prevSample = buf[0];
-			short minSample = 0, maxSample = 0;
-			bool firstWaveFound = false;
-			unsigned int waveFound = 0;
-			const int ZEROTHRESHOLD = 0;
-
-			for (unsigned int i = 1; i < size && waveFound < 5; ++i) {
-				short cur = buf[i];
-				short delta = cur - prevSample;
-				if (cur < -ZEROTHRESHOLD) {
-					if (!waveStart) lastNegative = i;
-					if (waveStart == 2 && delta < 0) waveStart = 3;
-				}
-				else {
-					if (!waveStart && delta > 0) {
-						waveStart = 1;
-						firstWaveFound = true;
-					}
-					if (waveStart == 1 && delta < 0) waveStart = 2;
-					else if (waveStart == 3 && delta >= 0) {
-						waveStart = 0;
-						++waveFound;
-					}
-				}
-				if (firstWaveFound) {
-					if (cur < minSample) minSample = cur;
-					if (cur > maxSample) maxSample = cur;
-				}
-				prevSample = cur;
-			}
-
-			if (lastNegative >= size) lastNegative = 0;
-			int samples = (int)size - (int)lastNegative - 1;
-			if (samples <= 0) samples = (int)size;
-
-			int absMin = (minSample < 0 ? -minSample : minSample);
-			int absMax = (maxSample < 0 ? -maxSample : maxSample);
-			int dynRange = (absMax > absMin ? absMax : absMin);
-			if (dynRange == 0) dynRange = 1;
-
-			// draw waveform
-			HPEN hPen = CreatePen(PS_SOLID, 1, GetSysColor(COLOR_HIGHLIGHTTEXT));
-			HPEN hOldPen = (HPEN)SelectObject(memDC, hPen);
-			MoveToEx(memDC, 0, wHeight / 2, NULL);
-
-			for (unsigned int x = 0; x < wWidth; ++x) {
-				uint64_t idx64 = (uint64_t)samples * x / (wWidth ? wWidth : 1);
-				unsigned int sampIndex = lastNegative + 1 + (unsigned int)idx64;
-				if (sampIndex >= size) sampIndex = (unsigned int)size - 1;
-				int sample = buf[sampIndex];
-				int y = (int)((double)sample * (double)(wHeight / 2) / (double)dynRange);
-				int plotY = (wHeight / 2) - y;
-				LineTo(memDC, x, plotY);
-				sampHist[x] = (short)plotY;
-			}
-
-			SelectObject(memDC, hOldPen);
-			DeleteObject(hPen);
-			tedPlayStopUsingLastBuffer();
-			drewSomething = true;
-		} // end if buf
+	short minSample = samples[0];
+	short maxSample = samples[0];
+	for (size_t i = 1; i < sampleCount; ++i) {
+		if (samples[i] < minSample) minSample = samples[i];
+		if (samples[i] > maxSample) maxSample = samples[i];
 	}
 
-	// fallback: if nothing drawn, draw center line so window isn't blank
-	if (!drewSomething) {
-		HPEN hPen = CreatePen(PS_SOLID, 1, GetSysColor(COLOR_HIGHLIGHTTEXT));
-		HPEN hOldPen = (HPEN)SelectObject(memDC, hPen);
-		MoveToEx(memDC, 0, wHeight / 2, NULL);
-		LineTo(memDC, wWidth, wHeight / 2);
-		SelectObject(memDC, hOldPen);
-		DeleteObject(hPen);
+	int peak = (maxSample < 0 ? -int(maxSample) : int(maxSample));
+	const int negativePeak = (minSample < 0 ? -int(minSample) : int(minSample));
+	if (negativePeak > peak) peak = negativePeak;
+	if (peak == 0) peak = 1;
+
+	const int centerY = height / 2;
+	const double amplitude = (height > 2 ? (height / 2 - 1) : 1) / double(peak);
+
+	RECT fillRect = { 0, 0, width, height };
+	::FillRect(g_wavePlotterMemDC, &fillRect,
+		(HBRUSH)::GetStockObject(DKGRAY_BRUSH));
+
+	HPEN oldPen = (HPEN)::SelectObject(g_wavePlotterMemDC,
+		::GetStockObject(DC_PEN));
+	::SetDCPenColor(g_wavePlotterMemDC, ::GetSysColor(COLOR_HIGHLIGHTTEXT));
+
+	for (int x = 0; x < width; ++x) {
+		size_t first = (size_t)x * sampleCount / (size_t)width;
+		if (first >= sampleCount)
+			break;
+
+		size_t last = ((size_t)(x + 1) * sampleCount + width - 1) /
+			(size_t)width;
+		if (last <= first)
+			last = first + 1;
+		if (last > sampleCount)
+			last = sampleCount;
+
+		short bucketMin = samples[first];
+		short bucketMax = samples[first];
+		for (size_t i = first + 1; i < last; ++i) {
+			if (samples[i] < bucketMin) bucketMin = samples[i];
+			if (samples[i] > bucketMax) bucketMax = samples[i];
+		}
+
+		const int yTop = centerY - (int)(bucketMax * amplitude);
+		const int yBottom = centerY - (int)(bucketMin * amplitude);
+		::MoveToEx(g_wavePlotterMemDC, x, yTop, NULL);
+		::LineTo(g_wavePlotterMemDC, x, yBottom + 1);
 	}
 
-	// blit and cleanup (always executed)
-	BitBlt(hdc, 0, 0, wWidth, wHeight, memDC, 0, 0, SRCCOPY);
-	SelectObject(memDC, hOldBmp);
-	DeleteObject(hBmp);
-	DeleteDC(memDC);
-	::ReleaseDC(uwHwnd, hdc);
-
+	::SelectObject(g_wavePlotterMemDC, oldPen);
+	g_wavePlotterHasFrame = true;
+	::InvalidateRect(uwHwnd, NULL, FALSE);
 }
-
 
 LRESULT CMainFrame::OnResetAutoSkipTimerFromChildWnd(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
 {
@@ -655,6 +775,8 @@ LRESULT CMainFrame::OnClickedPause(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hW
 LRESULT CMainFrame::OnClickedStop(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hWndCtl*/, BOOL& /*bHandled*/)
 {
 	tedplayStop();
+	g_wavePlotterWasPlaying = false;
+	ClearWavePlotterBackBuffer();
 	unsigned int bmask = getButtonStates() & ~(4 + 8 + 0x10);
 	enableButtons(bmask | 4);
 	// reset the time

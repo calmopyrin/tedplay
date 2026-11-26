@@ -149,11 +149,12 @@ void AudioDirectSound::SetFormat(WAVEFORMATEX WFE)
 	pPosNotify[0].hEventNotify = m_pHEvent[0];
 	pPosNotify[1].hEventNotify = m_pHEvent[1];	
 
-	if ( FAILED(lpDSBNotify->SetNotificationPositions(2, pPosNotify)) ) {
-		OutputDebugString(_T("Set NotificationPosition Failed!"));
-		m_strLastError = _T("SetNotificationPositions Failed!");
-		return;
-	}	
+	HRESULT hrNotify = lpDSBNotify->SetNotificationPositions(2, pPosNotify);
+	if (FAILED(hrNotify)) {
+		TCHAR msg[128];
+		_stprintf_s(msg, _T("SetNotificationPositions failed: 0x%08X\n"), hrNotify);
+		OutputDebugString(msg);
+	}
 
 	//New audio buffer
 	if (NULL != m_lpAudioBuf) {
@@ -318,7 +319,7 @@ void AudioDirectSound::TimerCallback()
 	DWORD dwBytesAudio1 = 0, dwBytesAudio2 = 0;
 	DWORD dwRetSamples = 0, dwRetBytes = 0;
 
-	HRESULT hr = WaitForMultipleObjects(2, m_pHEvent, FALSE, 0);
+	DWORD hr = WaitForMultipleObjects(2, m_pHEvent, FALSE, 0);
 	if(WAIT_OBJECT_0 == hr) {
 
 		m_dwCircles1++;

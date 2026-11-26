@@ -22,7 +22,7 @@ CPropPageAudio::CPropPageAudio(void)
 
 	vLatency = 0;
 	getRegistryValue(_T("BufferLengthInMsec"), vLatency);
-	if (!vLatency || vLatency > 1000) vLatency = 400;
+	if (!vLatency || vLatency > 1000) vLatency = 100;
 
 	vAutoSkipInterval = 0;
 	getRegistryValue(_T("AutoSkipInterval"), vAutoSkipInterval);
@@ -36,7 +36,7 @@ LPARAM CPropPageAudio::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*l
 	}
 	if (!sbLatency.m_hWnd)
 		sbLatency.Attach(GetDlgItem(IDC_SPIN_BUFLEN));
-	sbLatency.SetRange(40, 500);
+	sbLatency.SetRange(40, 1000);
 	//
 	if (!ebFilterOrder.m_hWnd) {
 		ebFilterOrder.Attach(GetDlgItem(IDC_EDIT_FILTERORDER));
@@ -93,7 +93,7 @@ LRESULT CPropPageAudio::OnDefaultClick(WORD wNotifyCode, WORD wID, HWND hwndCtl,
 	_stprintf(txt, _T("%u"), vFilterOrder);
 	ebFilterOrder.SetWindowText(txt);
 
-	vLatency = 400;
+	vLatency = 100;
 	_stprintf(txt, _T("%u"), vLatency);
 	ebLatency.SetWindowText(txt);
 

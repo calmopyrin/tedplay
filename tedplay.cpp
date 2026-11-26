@@ -426,17 +426,11 @@ short tedPlayGetLastSample()
 	return player->getLastSample();
 }
 
-short *tedPlayGetLastBuffer(size_t& size)
+size_t tedPlayCopyLastBuffer(short* destination, size_t capacity)
 {
-	if (!(playState == 1))
+	if (playState != 1 || !player)
 		return 0;
-	return player->getLastBuffer(size);
-}
-
-void tedPlayStopUsingLastBuffer()
-{
-	if (player)
-		player->stopUsingLastBuffer();
+	return Audio::copyLastBuffer(destination, capacity);
 }
 
 void tedPlayResetCycleCounter()
