@@ -63,6 +63,7 @@ private:
 		unsigned int accPrev;	// previous accu value (for ring modulation)
 		unsigned int shiftReg;	// shift register for noise waveform
 		unsigned int waveNoiseOut; // stored value of noise output
+		int lastWaveFormOutput;
 
 		unsigned int freq;	// voice frequency
 		unsigned int pw;		// pulse-width value
@@ -74,8 +75,15 @@ private:
 		unsigned char envCurrLevel; // envelope is 8 bits
 		unsigned int envCounter;
 		unsigned int envExpCounter;
-		unsigned char envCounterCompare;
-		unsigned char envNewCounterCompare;
+		unsigned int envCounterCompare;	// rate in effect (index into RateCountPeriod)
+		unsigned int envExpPeriod;		// exponential decay divider for the current level
+		unsigned int envNextState;		// state entered when the pipeline below runs out
+		unsigned char envRead;			// level as read back by the CPU (one cycle behind)
+		unsigned char envCounterEnabled;
+		unsigned char envStatePipeline;	// small delay lines of the real chip
+		unsigned char envEnvelopePipeline;
+		unsigned char envExponentialPipeline;
+		unsigned char envResetLfsr;
 
 		unsigned int gate;		// EG gate flag
 		unsigned int ring;		// ring modulation flag
@@ -87,7 +95,10 @@ private:
 		inline void doOscillator();
 		inline void updateShiftReg();
 		inline void applySync();
-		inline int doEnvelopeGenerator(const unsigned int cycles);
+		void envGate(bool on);
+		void envStateChange();
+		void envSetExpPeriod();
+		inline void doEnvelopeGenerator(const unsigned int cycles);
 
 		// This bit is set for the modulating voice, 
 		// not for the modulated one (compared to the real one)
@@ -104,6 +115,12 @@ private:
 	int extIn;
 	//
 	unsigned int clock();
+	// the voices, the filter and the mixer for 'cycles' SID cycles: the output level,
+	// with the waveforms of the last cycle or (AVERAGE) of all the cycles
+	template <bool AVERAGE> inline int stepVoices(unsigned int cycles);
+	enum { COMBINED_TRISAW, COMBINED_TRIPULSE, COMBINED_SAWPULSE, COMBINED_TRISAWPULSE };
+	inline static int combinedWave(unsigned int sm, unsigned int kind);
+	static void setCombinedWaves(bool is8580);
 	// Wave generator functions
 	inline static int waveTriangle(SIDVoice &v);
 	inline static int waveSaw(SIDVoice &v);
@@ -116,8 +133,10 @@ private:
 	inline static int getWaveSample(SIDVoice &v);
 	// Envelope
 	static const unsigned int RateCountPeriod[16]; // Factors for A/D/S/R Timing
-	static const unsigned char envGenDRdivisors[256]; // For exponential approximation of D/R
 	static unsigned int masterVolume;
+	static unsigned int combinedWaveFormMask;
+	static unsigned int combinedGainShift[4];
+	static unsigned int combinedOutMask[4];
 	// filter stuff
 	unsigned char	filterType; // filter type
 	unsigned int	filterCutoff;	// SID filter frequency
@@ -163,28 +182,34 @@ inline int SIDsound::wavePulse(SIDVoice &v)
 	return (v.test | (v.accu >= v.pw ? 0xFFF : 0x000));
 }
 
+// The neighbouring bit pull-down of the combined waveforms removes a good part of the
+// level, the gain brings it back near that of the single waveforms. The mask silences
+// the combinations that are weak or silent on the chip model.
+inline int SIDsound::combinedWave(unsigned int sm, unsigned int kind)
+{
+	sm = ((sm >> 1) & (sm << 1)) << 1;
+	sm += sm >> combinedGainShift[kind];
+	return (sm > 0xFFF ? 0xFFF : sm) & combinedOutMask[kind];
+}
+
 inline int SIDsound::waveTriSaw(SIDVoice &v)
 {
-	unsigned int sm = (waveTriangle(v)) & (waveSaw(v));
-	return (sm >> 1) & (sm << 1);
+	return combinedWave((waveTriangle(v)) & (waveSaw(v)), COMBINED_TRISAW);
 }
 
 inline int SIDsound::waveTriPulse(SIDVoice &v)
 {
-	unsigned int sm = (waveTriangle(v)) & (wavePulse(v));
-	return (sm >> 1) & (sm << 1);
+	return combinedWave((waveTriangle(v)) & (wavePulse(v)), COMBINED_TRIPULSE);
 }
 
 inline int SIDsound::waveSawPulse(SIDVoice &v)
 {
-	unsigned int sm = (waveSaw(v)) & (wavePulse(v));
-	return (sm >> 1) & (sm << 1);
+	return combinedWave((waveSaw(v)) & (wavePulse(v)), COMBINED_SAWPULSE);
 }
 
 inline int SIDsound::waveTriSawPulse(SIDVoice &v)
 {
-	unsigned int sm = (waveTriangle(v)) & (waveSaw(v)) & (wavePulse(v));
-	return (sm >> 1) & (sm << 1);
+	return combinedWave((waveTriangle(v)) & (waveSaw(v)) & (wavePulse(v)), COMBINED_TRISAWPULSE);
 }
 
 #endif

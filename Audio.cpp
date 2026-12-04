@@ -1,5 +1,6 @@
 #include "Audio.h"
 #include "Tedmem.h"
+#include "Resampler.h"
 #include <atomic>
 
 callbackFunc Audio::callback;
@@ -26,34 +27,32 @@ void Audio::audioCallback(void *userData, unsigned char *stream, int len)
 		short *playerBuffer = (short*) stream;
 		unsigned int sampleRate = ted->getSampleRate();
 		unsigned int sampleCnt = len / 2;
-		static unsigned int remainder = 0;
+		Resampler *resampler = ted->getResampler();
+		// the ticks (TED sound clock) per output sample, 32.32 fixed point
+		static unsigned long long tickPos = 0;
+		const unsigned long long tickStep = ((unsigned long long) TED_SOUND_CLOCK << 32) / sampleRate;
 		const double avw = 0.90;
 		static double avg = 0;
 
-		do {
-			// since we double buffer, fill only the half if the one we're playing is depleted
-			if ((ringBufferIndex + 1) % (ringBufferSize / 2) == 0) {
-				size_t half = ringBufferIndex + 1 >= ringBufferSize ? 0 : ringBufferSize / 2;
-				ted->ted_process(ringBuffer + half, (unsigned int) ringBufferSize / 2);
+		while (sampleCnt--) {
+			tickPos += tickStep;
+			unsigned int ticks = (unsigned int) (tickPos >> 32);
+			tickPos &= 0xFFFFFFFFu;
+			while (ticks--) {
+				// since we double buffer, fill only the half if the one we're playing is depleted
+				if ((ringBufferIndex + 1) % (ringBufferSize / 2) == 0) {
+					size_t half = ringBufferIndex + 1 >= ringBufferSize ? 0 : ringBufferSize / 2;
+					ted->ted_process(ringBuffer + half, (unsigned int) ringBufferSize / 2);
+				}
+				resampler->push(ringBuffer[ringBufferIndex]);
+				ringBufferIndex = (ringBufferIndex + 1) % ringBufferSize;
 			}
-			//
-			unsigned int newCount = remainder + sampleRate;
-			if ( newCount >= TED_SOUND_CLOCK) {
-				remainder = newCount - TED_SOUND_CLOCK;
-				double weightPrev = double(remainder)/double(TED_SOUND_CLOCK);
-				double weightCurr = 1.00 - weightPrev;
-				// interpolate sample
-				short sample = short(weightPrev * double(ringBuffer[ringBufferIndex]) + 
-						weightCurr * double(ringBuffer[(ringBufferIndex + 1) % ringBufferSize]) );
-				*playerBuffer++ = sample;
-				avg = avw * avg + (1 - avw) * sample;
-				lastSample = int(avg);
-				sampleCnt--;
-			} else {
-				remainder = newCount;
-			}
-			ringBufferIndex = (ringBufferIndex + 1) % ringBufferSize;
-		} while (sampleCnt);
+			const float v = resampler->output((unsigned int) tickPos);
+			short sample = v >= 32767.0f ? 32767 : (v <= -32768.0f ? -32768 : (short) v);
+			*playerBuffer++ = sample;
+			avg = avw * avg + (1 - avw) * sample;
+			lastSample = int(avg);
+		}
 		// FIXME: it is not a very good idea to do this here
 		if (!paused) {
 			if (recording)

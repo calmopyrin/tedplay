@@ -19,7 +19,7 @@
 #include "SIDSoundLib.h"
 #include "Cpu.h"
 #include "roms.h"
-#include "Filter.h"
+#include "Resampler.h"
 
 #define TEXTMODE	0x00000000
 #define MULTICOLOR	0x00000010
@@ -60,7 +60,7 @@ enum {
 	TDMA = 1 << 7
 };
 
-TED::TED() : filter(0), sidCard(0)
+TED::TED() : resampler(0), sidCard(0)
 {
 	unsigned int i;
 
@@ -1323,7 +1323,8 @@ void TED::ted_process(short *buffer, unsigned int count)
 						sidCard->calcSamples(imBuf, samples);
 						unsigned int i = samples - 1;
 						do {
-							buffer[i] += (short)(int(imBuf[i]) * int(masterVolume) / 1000);
+							int mixed = int(buffer[i]) + int(imBuf[i]) * int(masterVolume) / 1000;
+							buffer[i] = (short)(mixed > 32767 ? 32767 : (mixed < -32768 ? -32768 : mixed));
 						}while (i--);
 					}
 					storeToBuffer(buffer, samples);
@@ -1392,8 +1393,8 @@ unsigned int TED::enableSidCard(unsigned int sidEmuType_, unsigned int disableMa
 
 TED::~TED()
 {
-	if (filter)
-		delete filter;
+	if (resampler)
+		delete resampler;
 
 	if (sidCard)
 		enableSidCard(0, 0);

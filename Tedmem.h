@@ -25,7 +25,7 @@
 class CPU;
 class KEYS;
 class TAP;
-class Filter;
+class Resampler;
 class SIDsound;
 
 class TED : public MemoryHandler {
@@ -94,6 +94,7 @@ class TED : public MemoryHandler {
 	void setFilterOrder(unsigned int value);
 	void initFilter(unsigned int sampleRate_, unsigned int filterOrder_);
 	unsigned int getSampleRate() { return sampleRate; };
+	Resampler *getResampler() { return resampler; }
 	void injectCodeToRAM(unsigned int address, unsigned char *from, size_t len);
 	void oscillatorInit();
 	void oscillatorReset();
@@ -122,7 +123,7 @@ class TED : public MemoryHandler {
 
   private:
 	static TED *instance_;
-    Filter *filter;
+    Resampler *resampler;
 	// memory variables
   	unsigned char RomLo[4][ROMSIZE];
 	unsigned char *actromlo, *actromhi;
