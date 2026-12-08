@@ -479,6 +479,8 @@ void tedPlayGetInfo(void *file, PsidHeader &hdr)
 	unsigned char buf[256];
 	FILE *fp = reinterpret_cast<FILE *>(file);
 
+	memset(buf, 0, sizeof(buf));
+	hdr.loadAddress = 0;
 	memset(hdr.title, 0, sizeof(hdr.title));
 	strcpy(hdr.title, "Unknown");
 	memset(hdr.author, 0, sizeof(hdr.author));

@@ -2,6 +2,7 @@
 
 #include <atldlgs.h>
 #include <atlddx.h>
+#include "Psid.h"
 //#include "ddxext.h"
 
 class CPlayList :
@@ -15,6 +16,10 @@ public:
 
 	CPlayList() : m_iSortColumn(-1), m_bSortDescending(false) {
 		m_haccelerator = NULL;
+		m_hwndParent = NULL;
+		hThread = NULL;
+		abortLoad = 0;
+		loadComplete = 1;
 	}
 	virtual BOOL PreTranslateMessage(MSG* pMsg) {
 		// Check shortcut keys first...
@@ -41,6 +46,7 @@ public:
 	BEGIN_MSG_MAP(CPlayList)
 		MESSAGE_HANDLER(WM_CLOSE, OnDestroy)
 		MESSAGE_HANDLER(WM_DROPFILES, OnDropFiles)
+		MESSAGE_HANDLER(WM_APP + 1, OnAddItem)
 		MESSAGE_HANDLER(WM_GETMINMAXINFO, OnGetMinMaxInfo)
 		MESSAGE_HANDLER(WM_INITDIALOG, OnInitDialog)
 		MESSAGE_HANDLER(WM_SIZING, OnResizing)
@@ -79,8 +85,14 @@ public:
     END_DLGRESIZE_MAP()
 
 	int savePlaylist(_TCHAR * plName);
-	int loadPlaylist(_TCHAR * plName);
-	HANDLE getMutex() { return hMutex; };
+	// threaded = true: only file I/O is done here, the list is filled by the UI thread
+	int loadPlaylist(_TCHAR * plName, bool threaded = false);
+	// load a playlist in the background
+	bool startLoading(const _TCHAR *plName);
+	// abort background loading and wait for the worker to finish
+	void stopLoading();
+	// false if background loading was aborted before finishing
+	bool isLoadComplete() { return loadComplete != 0; }
 	bool EnumerateFolder(LPCTSTR lpcszFolder, LPTSTR ext, int nLevel = 0);
 	void setParent(HWND parent) { m_hwndParent = parent; };
 
@@ -103,6 +115,17 @@ protected:
 	CButton btnPrevMod, btnPlayMod, btnNextMod;
 	CToolTipCtrl m_wndToolTip[3];
 	BOOL AddFileToPlaylist(_TCHAR *fullPath);
+	// everything read from a file for one playlist row (no UI access needed)
+	struct ItemInfo {
+		_TCHAR path[MAX_PATH];
+		bool exists;
+		bool hasHeader;
+		PsidHeader hdr;
+	};
+	static void readItemInfo(const _TCHAR *fullPath, ItemInfo &info);
+	void insertItem(const ItemInfo &info);
+	static DWORD WINAPI loadThreadProc(LPVOID lpParameter);
+	LRESULT OnAddItem(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM lParam, BOOL& /*bHandled*/);
 	
 	// data members to handle sorting
 	int m_iSortColumn; //initialize this to -1
@@ -131,7 +154,11 @@ public:
 	LRESULT OnLvnKeydownLsv1(int /*idCtrl*/, LPNMHDR pNMHDR, BOOL& bHandled);
 private:
 	HACCEL m_haccelerator;
-	HANDLE hMutex;
+	// background loader state
+	HANDLE hThread;
+	volatile LONG abortLoad;
+	volatile LONG loadComplete;
+	_TCHAR loadPath[MAX_PATH];
 public:
 	LRESULT OnBnClickedBtnAddfolder(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
 	LRESULT OnNMRclickLsv1(int /*idCtrl*/, LPNMHDR pNMHDR, BOOL& /*bHandled*/);

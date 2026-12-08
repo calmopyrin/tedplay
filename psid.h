@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 // Minimum and maximum header length
 const int PSID_MIN_HEADER_LENGTH = 118;		// Version 1
 const int PSID_MAX_HEADER_LENGTH = 124;		// Version 2

@@ -322,14 +322,12 @@ LRESULT CMainFrame::OnDestroy(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*
 	// stop playing
 	tedplayStop();
 	// save the playlist
-	HANDLE mutex = playListViewDialog.getMutex();
-	DWORD dwWaitResult = WaitForSingleObject(mutex, 0);  // no time-out interval INFINITE
-	if (dwWaitResult != STATUS_TIMEOUT) {
+	playListViewDialog.stopLoading();
+	// a partially loaded list must not overwrite the saved one
+	if (playListViewDialog.isLoadComplete()) {
 		_TCHAR plPath[MAX_PATH];
 		getDefaultPlayListPath(plPath);
 		playListViewDialog.savePlaylist(plPath);
-		ReleaseMutex(playListViewDialog.getMutex());
-		CloseHandle(playListViewDialog.getMutex());
 	}
 	// unregister message filtering and idle updates
 	CMessageLoop* pLoop = _Module.GetMessageLoop();

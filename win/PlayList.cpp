@@ -52,7 +52,6 @@ bool CPlayList::EnumerateFolder(LPCTSTR lpcszFolder, LPTSTR ext, int nLevel)
 
 LRESULT CPlayList::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/)
 {
-	hMutex = CreateMutex(NULL, FALSE, NULL);
 	// Init the CDialogResize code
 	DlgResize_Init();
     //Bind keys...
@@ -154,38 +153,68 @@ LRESULT CPlayList::OnDestroy(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/
 	CheckMenuItem(hmenu, IDM_VIEW_PLAYLIST, MF_UNCHECKED);
 	::UnregisterHotKey(m_hWnd, 1);
 	::UnregisterHotKey(m_hWnd, 2);
-	CloseHandle(hMutex);
 	return 0;
 }
 
-BOOL CPlayList::AddFileToPlaylist(_TCHAR *fullPath)
+// reads the tune info of a file, may be called from any thread
+void CPlayList::readItemInfo(const _TCHAR *fullPath, ItemInfo &info)
+{
+	_tcsncpy(info.path, fullPath, MAX_PATH - 1);
+	info.path[MAX_PATH - 1] = _T('\0');
+	info.exists = false;
+	info.hasHeader = false;
+	FILE *fp = _tfopen(info.path, _T("rb"));
+	if (fp) {
+		info.exists = true;
+		tedPlayGetInfo(fp, info.hdr);
+		info.hasHeader = true;
+		fclose(fp);
+	}
+}
+
+// adds a row to the list, UI thread only
+void CPlayList::insertItem(const ItemInfo &info)
 {
 	_TCHAR tmp[MAX_PATH];
 
-	_tcscpy(tmp, fullPath);
+	_tcscpy(tmp, info.path);
 	PathStripPath(tmp);
 	PathRemoveExtension(tmp);
-	UINT index = playListView.GetItemCount();
+	int index = playListView.GetItemCount();
 	//
 	_TCHAR indexText[16];
 	_stprintf(indexText, _T("%i"), index + 1);
 	playListView.AddItem(index, LV_FIELD_FILENAME, tmp);
-	playListView.AddItem(index, LV_FIELD_PATH, fullPath);
-	playListView.AddItem(index, LV_FIELD_STATUS, _T("OK"));
-	FILE *fp = _tfopen(fullPath, _T("rb"));
-	if (fp) {
-		PsidHeader hdr;
-		tedPlayGetInfo(fp, hdr);
-		playListView.AddItem(index, LV_FIELD_TYPE, hdr.typeName.c_str());
-		playListView.AddItem(index, LV_FIELD_TITLE, hdr.title);
-		playListView.AddItem(index, LV_FIELD_AUTHOR, hdr.author);
-		playListView.AddItem(index, LV_FIELD_RELEASED, hdr.copyright);
-		_stprintf(tmp, _T("$%04X"), hdr.loadAddress);
+	playListView.AddItem(index, LV_FIELD_PATH, info.path);
+	playListView.AddItem(index, LV_FIELD_STATUS, info.exists ? _T("OK") : _T("Error!"));
+	if (info.hasHeader) {
+		playListView.AddItem(index, LV_FIELD_TYPE, info.hdr.typeName.c_str());
+		playListView.AddItem(index, LV_FIELD_TITLE, info.hdr.title);
+		playListView.AddItem(index, LV_FIELD_AUTHOR, info.hdr.author);
+		playListView.AddItem(index, LV_FIELD_RELEASED, info.hdr.copyright);
+		_stprintf(tmp, _T("$%04X"), info.hdr.loadAddress);
 		playListView.AddItem(index, LV_FIELD_LOAD_ADDRESS, tmp);
-		fclose(fp);
 	}
 	playListView.AddItem(index, LV_FIELD_INDEX, indexText);
+}
+
+BOOL CPlayList::AddFileToPlaylist(_TCHAR *fullPath)
+{
+	ItemInfo *info = new ItemInfo;
+	readItemInfo(fullPath, *info);
+	insertItem(*info);
+	delete info;
 	return TRUE;
+}
+
+// a row prepared by the loader thread
+LRESULT CPlayList::OnAddItem(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM lParam, BOOL& /*bHandled*/)
+{
+	ItemInfo *info = (ItemInfo *) lParam;
+	if (!abortLoad)
+		insertItem(*info);
+	delete info;
+	return 0;
 }
 
 LRESULT CPlayList::OnDropFiles(UINT /*uMsg*/, WPARAM wParam, LPARAM /*lParam*/, BOOL& bHandled)
@@ -262,31 +291,73 @@ int CPlayList::savePlaylist(_TCHAR * plName)
 	return 0;
 }
 
-int CPlayList::loadPlaylist(_TCHAR * plName)
+int CPlayList::loadPlaylist(_TCHAR * plName, bool threaded)
 {
 	FILE *fp = _tfopen(plName, _T("rt"));
 	if (!fp)
 		return 1;
-	int index = 0;
-	try {
-		while (!feof(fp)) {
-			_TCHAR line[MAX_PATH] = { 0 };
-			_TCHAR name[MAX_PATH] = { 0 };
-			_fgetts(line, MAX_PATH, fp);
-			int s = _stscanf(line, "%[^,\n,\r]", name);
-			if (s == 1 && _tcslen(name)) {
-				AddFileToPlaylist(name);
-				BOOL status = ::PathFileExists(name);
-				playListView.AddItem(index, LV_FIELD_STATUS, status ? _T("OK") : _T("Error!"));
-				playListView.UpdateWindow();
-			}
-			index++;
+	_TCHAR line[MAX_PATH];
+	while (!abortLoad && _fgetts(line, MAX_PATH, fp)) {
+		_TCHAR name[MAX_PATH] = { 0 };
+		if (_stscanf(line, "%[^,\n,\r]", name) != 1 || !_tcslen(name))
+			continue;
+		ItemInfo *info = new ItemInfo;
+		readItemInfo(name, *info);
+		if (!threaded) {
+			insertItem(*info);
+			delete info;
+			continue;
 		}
-	} catch(_TCHAR *str) {
-		MessageBox(str, STRING_EXCEPTION_EN, MB_ICONERROR);
+		// hand over to the UI thread, never block on it (it may be waiting for us)
+		while (!::PostMessage(m_hWnd, WM_APP + 1, 0, (LPARAM) info)) {
+			if (abortLoad || !::IsWindow(m_hWnd)) {
+				delete info;
+				fclose(fp);
+				return 2;
+			}
+			::Sleep(5); // message queue is full
+		}
 	}
 	fclose(fp);
+	return abortLoad ? 2 : 0;
+}
+
+DWORD WINAPI CPlayList::loadThreadProc(LPVOID lpParameter)
+{
+	CPlayList *pl = (CPlayList *) lpParameter;
+	int result = pl->loadPlaylist(pl->loadPath, true);
+	// an unreadable file counts as complete, nothing was lost
+	if (result != 2)
+		::InterlockedExchange(&pl->loadComplete, 1);
 	return 0;
+}
+
+bool CPlayList::startLoading(const _TCHAR *plName)
+{
+	if (hThread || !m_hWnd)
+		return false;
+	_tcsncpy(loadPath, plName, MAX_PATH - 1);
+	loadPath[MAX_PATH - 1] = _T('\0');
+	abortLoad = 0;
+	loadComplete = 0;
+	hThread = ::CreateThread(NULL, 0, loadThreadProc, this, 0, NULL);
+	if (!hThread) {
+		loadComplete = 1;
+		return false;
+	}
+	return true;
+}
+
+void CPlayList::stopLoading()
+{
+	if (!hThread)
+		return;
+	::InterlockedExchange(&abortLoad, 1);
+	// the worker never waits for the UI thread, so this cannot deadlock
+	if (::WaitForSingleObject(hThread, 10000) == WAIT_TIMEOUT)
+		::TerminateThread(hThread, 1);
+	::CloseHandle(hThread);
+	hThread = NULL;
 }
 
 static int CALLBACK StrCompareFunc(LPARAM lParam1, LPARAM lParam2,
@@ -595,6 +666,9 @@ LRESULT CPlayList::OnBnClickedBtnLoadpl(WORD /*wNotifyCode*/, WORD /*wID*/, HWND
 	if (IDOK == wndFileDialog.DoModal() ) {
 		LPTSTR sFileName = wndFileDialog.m_ofn.lpstrFile;
 		selFilter = wndFileDialog.m_ofn.nFilterIndex;
+		stopLoading();
+		loadComplete = 1;
+		abortLoad = 0;
 		playListView.DeleteAllItems();
 		loadPlaylist(sFileName);
 	}
