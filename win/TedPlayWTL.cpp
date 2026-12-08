@@ -143,6 +143,15 @@ static int Run(LPTSTR /*lpstrCmdLine*/ = NULL, int nCmdShow = SW_SHOWDEFAULT)
 	return nRet;
 }
 
+static BOOL CALLBACK findMainWndProc(HWND hWnd, LPARAM lParam)
+{
+	if (::GetProp(hWnd, _T("WinTedPlayMain"))) {
+		*(HWND*)lParam = hWnd;
+		return FALSE;
+	}
+	return TRUE;
+}
+
 int WINAPI _tWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPTSTR lpstrCmdLine, int nCmdShow)
 {
 #if _DEBUG // start memory leak checker
@@ -157,8 +166,24 @@ int WINAPI _tWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPTSTR lp
 
 	HANDLE m_hMutex = ::CreateMutex(NULL, FALSE, _T("WinTedPlayInstance"));
 	if( m_hMutex != NULL ) { // indicates running instance
-		if (::GetLastError() == ERROR_ALREADY_EXISTS)
+		if (::GetLastError() == ERROR_ALREADY_EXISTS) {
+			// hand the file name over to the running instance
+			if (__argc > 1) {
+				HWND hMain = NULL;
+				::EnumWindows(findMainWndProc, (LPARAM)&hMain);
+				if (hMain) {
+					char fullPath[MAX_PATH];
+					if (!::GetFullPathNameA(__argv[1], MAX_PATH, fullPath, NULL))
+						lstrcpynA(fullPath, __argv[1], MAX_PATH);
+					COPYDATASTRUCT cds;
+					cds.dwData = 0x54454450; // 'TEDP'
+					cds.cbData = (DWORD)strlen(fullPath) + 1;
+					cds.lpData = fullPath;
+					::SendMessage(hMain, WM_COPYDATA, 0, (LPARAM)&cds);
+				}
+			}
 			return FALSE;   // forbid further processing
+		}
 	}
 
 	// this resolves ATL window thunking problem when Microsoft Layer for Unicode (MSLU) is used

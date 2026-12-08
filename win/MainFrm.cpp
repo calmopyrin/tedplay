@@ -213,6 +213,7 @@ LRESULT CMainFrame::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lPar
     m_haccelerator = AtlLoadAccelerators(IDR_ACCELERATORS);
 	//
 	SetWindowText(APPNAME);
+	::SetProp(m_hWnd, _T("WinTedPlayMain"), (HANDLE)1);
 	CenterWindow();
 	//
 	HINSTANCE inst = _Module.GetResourceInstance();
@@ -643,6 +644,26 @@ LRESULT CMainFrame::OnViewPlaylist(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hW
 		::CheckMenuItem(GetMenu(), IDM_VIEW_PLAYLIST, MF_UNCHECKED);
 	}
 	return 0;
+}
+
+// file name sent by a second instance started from the shell
+LRESULT CMainFrame::OnCopyData(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM lParam, BOOL& /*bHandled*/)
+{
+	COPYDATASTRUCT *cds = (COPYDATASTRUCT *) lParam;
+	_TCHAR namebuffer[MAX_PATH];
+
+	if (!cds || cds->dwData != 0x54454450 || !cds->cbData || cds->cbData > MAX_PATH)
+		return FALSE;
+	memcpy(namebuffer, cds->lpData, cds->cbData);
+	namebuffer[MAX_PATH - 1] = 0;
+	stTime.SetWindowText(_T("00:00:00"));
+	if (tedplayMain(namebuffer, NULL))
+		return FALSE;
+	UpdateSubsong();
+	if (IsIconic())
+		ShowWindow(SW_RESTORE);
+	::SetForegroundWindow(m_hWnd);
+	return TRUE;
 }
 
 LRESULT CMainFrame::OnDropFiles(UINT /*uMsg*/, WPARAM wParam, LPARAM /*lParam*/, BOOL& bHandled)

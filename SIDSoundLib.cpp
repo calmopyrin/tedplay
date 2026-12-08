@@ -41,6 +41,8 @@ static _sidWriteReg sidWriteReg = NULL;
 static _sidReadReg sidReadReg = NULL;
 static _sidCalcSamples sidCalcSamples = NULL;
 static _sidGetLibVersion sidGetLibVersion = NULL;
+typedef void (*_sidSetAmp)(unsigned int ampl);
+static _sidSetAmp sidSetAmp = NULL; // optional, absent in older libraries
 bool SIDSoundLib::detected = false;
 
 bool SIDSoundLib::connect()
@@ -63,6 +65,7 @@ bool SIDSoundLib::connect()
 			sidReadReg = (_sidReadReg)LOAD_FUNCTION(m_hDll, "sidReadReg");
 			sidCalcSamples = (_sidCalcSamples)LOAD_FUNCTION(m_hDll, "sidCalcSamples");
 			sidGetLibVersion = (_sidGetLibVersion)LOAD_FUNCTION(m_hDll, "sidGetLibVersion");
+			sidSetAmp = (_sidSetAmp)LOAD_FUNCTION(m_hDll, "sidSetAmp");
 			if (!(sidCreate && sidDestroy && sidSetSampleRate && sidSetModel && sidReset && sidPause
 				&& sidWriteReg && sidReadReg && sidCalcSamples && sidGetLibVersion))
 				return false;
@@ -79,6 +82,9 @@ SIDSoundLib::SIDSoundLib(unsigned int model) : SIDsound(model, 0)
 		connect();
 	if (detected) {
 		sidCreate(sidBaseFreq, model, sidBaseFreq);
+		// no output attenuation
+		if (sidSetAmp)
+			sidSetAmp(0);
 	}
 }
 
