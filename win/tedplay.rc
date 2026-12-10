@@ -8,8 +8,7 @@
 // Generated from the TEXTINCLUDE 2 resource.
 //
 #include <windows.h>
-#include <atlres.h>
-
+#include <atlres.h>
 /////////////////////////////////////////////////////////////////////////////
 #undef APSTUDIO_READONLY_SYMBOLS
 
@@ -42,10 +41,10 @@ BEGIN
     CONTROL         "1",IDC_CHECK1,"Button",BS_AUTOCHECKBOX | BS_LEFTTEXT | BS_PUSHLIKE | BS_FLAT | WS_TABSTOP,134,64,13,10
     CONTROL         "2",IDC_CHECK2,"Button",BS_AUTOCHECKBOX | BS_LEFTTEXT | BS_PUSHLIKE | BS_FLAT | WS_TABSTOP,147,64,14,10
     CONTROL         "3",IDC_CHECK3,"Button",BS_AUTOCHECKBOX | BS_LEFTTEXT | BS_PUSHLIKE | BS_FLAT | WS_TABSTOP,161,64,14,10
-    LTEXT           "Volume:",IDC_STATIC,181,5,78,12
-    CONTROL         "",IDC_SLIDER_VOLUME,"msctls_trackbar32",TBS_AUTOTICKS | TBS_BOTH | WS_TABSTOP,181,18,78,24
-    LTEXT           "Speed:",IDC_STATIC,181,45,78,12
-    CONTROL         "",IDC_SLIDER_SPEED,"msctls_trackbar32",TBS_BOTH | WS_TABSTOP,181,57,78,24
+    LTEXT           "Volume:",IDC_STATIC,181,5,78,9
+    CONTROL         "",IDC_SLIDER_VOLUME,"msctls_trackbar32",TBS_AUTOTICKS | TBS_BOTH | WS_TABSTOP,181,13,78,24
+    LTEXT           "Speed:",IDC_STATIC,181,36,78,12
+    CONTROL         "",IDC_SLIDER_SPEED,"msctls_trackbar32",TBS_BOTH | WS_TABSTOP,181,48,78,24
     PUSHBUTTON      "Prev",IDC_BUTTON_PREV,6,101,50,14
     PUSHBUTTON      "Next",IDC_BUTTON_NEXT,59,101,50,14
     PUSHBUTTON      "Play",IDC_BUTTON_PLAY,113,101,50,14
@@ -53,7 +52,7 @@ BEGIN
     PUSHBUTTON      "Stop",IDC_BUTTON_STOP,222,101,50,14
     LTEXT           "Time:",IDC_STATIC,7,84,38,8
     EDITTEXT        IDC_EDIT_TIME,47,84,40,13,ES_AUTOHSCROLL | ES_READONLY | NOT WS_BORDER
-    CONTROL         "",IDC_WAVEOUT,"Static",SS_OWNERDRAW,95,79,80,18
+    CONTROL         "",IDC_WAVEOUT,"Static",SS_OWNERDRAW,95,79,159,18
 END
 
 
