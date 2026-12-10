@@ -9,7 +9,7 @@
 #define PRECISION 0
 #define OSCRELOADVAL (0x400 << PRECISION)
 // 2 dB per volume step, 8 is the default level
-#define TED_LEVEL 100
+#define TED_LEVEL 200
 #define AMP(X) ((unsigned int)(384.0 * pow(10.0, (double(X) - 8.0) / 10.0)))
 
 unsigned int		   TED::masterVolume;
